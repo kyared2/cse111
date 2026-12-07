@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import sqlite3
 from contextlib import contextmanager
@@ -16,6 +17,7 @@ SOURCE_DATABASE = ROOT / "Checkpoint2" / "Checkpoint2-dbase.sqlite3"
 DEFAULT_DATABASE = Path(__file__).resolve().parent / "autoledger-demo.sqlite3"
 
 
+# opens the demo database and adds its view and triggers if needed
 def open_database(path: Path) -> sqlite3.Connection:
     """Open the demo database, making an isolated copy of the project seed."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -26,8 +28,6 @@ def open_database(path: Path) -> sqlite3.Connection:
     connection = sqlite3.connect(path)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
-    # The supplied populated database has the base tables and seed rows, but
-    # not the view and triggers defined in the Checkpoint 2 SQL submission.
     connection.executescript(
         """CREATE VIEW IF NOT EXISTS AvailableFleet AS
            SELECT v.VehicleID, v.VehicleCategory, v.VehicleMake, v.VehicleModel,
@@ -64,6 +64,7 @@ def open_database(path: Path) -> sqlite3.Connection:
     return connection
 
 
+# groups related database changes so they save or roll back together
 @contextmanager
 def transaction(connection: sqlite3.Connection) -> Iterator[None]:
     """Commit all related writes together, or roll them all back on error."""
@@ -74,11 +75,12 @@ def transaction(connection: sqlite3.Connection) -> Iterator[None]:
         connection.rollback()
         raise
 
-
+# empty spaces 
 def read(prompt: str) -> str:
     return input(prompt).strip()
 
 
+# keeps asking until the user enters a non-empty value
 def required(prompt: str) -> str:
     while True:
         value = read(prompt)
@@ -87,6 +89,7 @@ def required(prompt: str) -> str:
         print("Please enter a value.")
 
 
+# reads and validates a whole number
 def integer(prompt: str, minimum: int = 1) -> int:
     while True:
         value = read(prompt)
@@ -99,6 +102,7 @@ def integer(prompt: str, minimum: int = 1) -> int:
         print(f"Enter a whole number of at least {minimum}.")
 
 
+# reads and validates a non negative money or meter value
 def money(prompt: str, minimum: float = 0) -> float:
     while True:
         value = read(prompt)
@@ -111,6 +115,7 @@ def money(prompt: str, minimum: float = 0) -> float:
         print(f"Enter an amount of at least {minimum:.2f}.")
 
 
+# reads a date written in year month day format
 def iso_date(prompt: str) -> date:
     while True:
         value = read(prompt)
@@ -120,6 +125,7 @@ def iso_date(prompt: str) -> date:
             print("Use a valid date in YYYY-MM-DD format.")
 
 
+# prints query results in aligned columns
 def display(rows: Sequence[sqlite3.Row], empty: str = "No matching records.") -> None:
     if not rows:
         print(empty)
@@ -133,6 +139,7 @@ def display(rows: Sequence[sqlite3.Row], empty: str = "No matching records.") ->
         print("  ".join(row[i].ljust(widths[i]) for i in range(len(headers))))
 
 
+# finds ready vehicles that match the selected category and price
 def browse_fleet(connection: sqlite3.Connection) -> None:
     category = read("Category (CAR, TRUCK, MOTORCYCLE, AIRCRAFT, or blank for all): ").upper()
     maximum = read("Maximum daily rate (blank for any): ")
@@ -159,6 +166,7 @@ def browse_fleet(connection: sqlite3.Connection) -> None:
     display(rows)
 
 
+# searches customer rental records and their pickup and return branches
 def customer_history(connection: sqlite3.Connection) -> None:
     term = required("Customer first or last name (partial match): ")
     rows = connection.execute(
@@ -175,6 +183,7 @@ def customer_history(connection: sqlite3.Connection) -> None:
     display(rows)
 
 
+# summarizes vehicle counts, rates, and maintenance spending
 def fleet_summary(connection: sqlite3.Connection) -> None:
     rows = connection.execute(
         """SELECT l.LocationName AS Branch, v.VehicleStatus AS Status,
@@ -191,6 +200,7 @@ def fleet_summary(connection: sqlite3.Connection) -> None:
     display(total)
 
 
+# adds a new customer to the database
 def register_customer(connection: sqlite3.Connection) -> None:
     first = required("First name: ")
     last = required("Last name: ")
@@ -207,6 +217,7 @@ def register_customer(connection: sqlite3.Connection) -> None:
     print(f"Customer registered with ID {cursor.lastrowid}.")
 
 
+# checks customer and vehicle eligibility before saving a reservation
 def create_reservation(connection: sqlite3.Connection) -> None:
     customer_id = integer("Customer ID: ")
     vehicle_id = integer("Vehicle ID: ")
@@ -290,6 +301,7 @@ def create_reservation(connection: sqlite3.Connection) -> None:
     print(f"Reservation {cursor.lastrowid} confirmed for {days} day(s), ${total:.2f} total.")
 
 
+# changes a rental to a selected status
 def update_rental_status(connection: sqlite3.Connection) -> None:
     rental_id = integer("Rental ID: ")
     row = connection.execute(
@@ -310,6 +322,7 @@ def update_rental_status(connection: sqlite3.Connection) -> None:
     print(f"Rental {rental_id} updated to {status}.")
 
 
+# removes a confirmed rental and its linked vehicle rows
 def cancel_reservation(connection: sqlite3.Connection) -> None:
     rental_id = integer("Confirmed rental ID to cancel: ")
     row = connection.execute(
@@ -327,6 +340,7 @@ def cancel_reservation(connection: sqlite3.Connection) -> None:
     print(f"Confirmed reservation {rental_id} cancelled and removed.")
 
 
+# records a new service visit and lets the trigger mark the vehicle unavailable
 def open_maintenance(connection: sqlite3.Connection) -> None:
     vehicle_id = integer("Vehicle ID: ")
     vehicle = connection.execute(
@@ -366,16 +380,17 @@ MENU = [
 ]
 
 
+# starts the menu and keeps the database connection open until exit
 def main() -> None:
     parser = argparse.ArgumentParser(description="AutoLedger rental fleet command-line demo")
     parser.add_argument("--db", type=Path, default=DEFAULT_DATABASE,
                         help=f"SQLite database path (default: {DEFAULT_DATABASE})")
     args = parser.parse_args()
     connection = open_database(args.db)
-    print("AutoLedger | Rental Vehicle Management")
-    print(f"Database: {args.db}\n")
     try:
         while True:
+            print("AutoLedger | Rental Vehicle Management")
+            print(f"Database: {args.db}\n")
             print("\nMain menu")
             for index, (label, _) in enumerate(MENU, start=1):
                 print(f"  {index}. {label}")
@@ -385,6 +400,8 @@ def main() -> None:
                 break
             if not choice.isdigit() or not 1 <= int(choice) <= len(MENU):
                 print("Choose one of the listed menu numbers.")
+                input("Press enter to continue.")
+                clear_terminal()
                 continue
             try:
                 MENU[int(choice) - 1][1](connection)
@@ -394,11 +411,16 @@ def main() -> None:
             except sqlite3.Error as error:
                 connection.rollback()
                 print(f"Database operation failed: {error}")
+            input("\nPress enter to return to the menu.")
+            clear_terminal()
     except (EOFError, KeyboardInterrupt):
         print("\nExiting AutoLedger.")
     finally:
         connection.close()
-    print("Goodbye.")
+
+
+def clear_terminal() -> None:
+    os.system("cls" if os.name == "nt" else "clear")
 
 
 if __name__ == "__main__":
